@@ -1,0 +1,108 @@
+version: '3.8'
+
+services:
+  # 1. Relational Database (SQL Layer)
+  db-postgres:
+    image: postgres:15-alpine
+    container_name: db-postgres
+    restart: always
+    environment:
+      POSTGRES_DB: discussion_forum
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    ports:
+      - "5432:5432"
+    volumes:
+      - pg-data:/var/lib/postgresql/data
+      - ./init-db/postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    networks:
+      - forum-network
+
+  # 2. NoSQL Database (MongoDB Layer)
+  db-mongo:
+    image: mongo:6.0
+    container_name: db-mongo
+    restart: always
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongo-data:/data/db
+      - ./init-db/mongo/init.js:/docker-entrypoint-initdb.d/init-db.js:ro
+    networks:
+      - forum-network
+
+  # 3. Spring Boot Backend (SQL Access)
+  backend-spring:
+    build:
+      context: ./backend-spring
+      dockerfile: Dockerfile
+    container_name: backend-spring
+    restart: always
+    ports:
+      - "8081:8081"
+    environment:
+      - SPRING_DATASOURCE_URL=jdbc:postgresql://db-postgres:5432/discussion_forum
+      - SPRING_DATASOURCE_USERNAME=postgres
+      - SPRING_DATASOURCE_PASSWORD=postgres
+      - SPRING_JPA_HIBERNATE_DDL_AUTO=none
+    depends_on:
+      - db-postgres
+    networks:
+      - forum-network
+
+  # 4. Node.js Backend (MongoDB, Comments, Logs & Embeddings)
+  backend-node:
+    build:
+      context: ./backend-node
+      dockerfile: Dockerfile
+    container_name: backend-node
+    restart: always
+    ports:
+      - "3000:3000"
+    environment:
+      - PORT=3000
+      - MONGO_URI=mongodb://db-mongo:27017/discussion_forum
+    depends_on:
+      - db-mongo
+    networks:
+      - forum-network
+
+  # 5. FastAPI API Gateway
+  api-gateway:
+    build:
+      context: ./api-gateway
+      dockerfile: Dockerfile
+    container_name: api-gateway
+    restart: always
+    ports:
+      - "8000:8000"
+    environment:
+      - SPRING_BACKEND_URL=http://backend-spring:8081
+      - NODE_BACKEND_URL=http://backend-node:3000
+    depends_on:
+      - backend-spring
+      - backend-node
+    networks:
+      - forum-network
+
+  # 6. React Frontend Application (Vanilla CSS, served by Nginx)
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: frontend
+    restart: always
+    ports:
+      - "80:80"
+    depends_on:
+      - api-gateway
+    networks:
+      - forum-network
+
+networks:
+  forum-network:
+    driver: bridge
+
+volumes:
+  pg-data:
+  mongo-data:
